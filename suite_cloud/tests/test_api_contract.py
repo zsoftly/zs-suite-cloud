@@ -50,7 +50,7 @@ class TestApiVerbs(UnitTestCase):
             methods = frappe.allowed_http_methods_for_whitelisted_func[function]
             verb = expected_verb(name)
             with self.subTest(path):
-                self.assertEqual(methods, ("GET", "QUERY") if verb == "GET" else (verb,))
+                self.assertEqual(methods, [verb])
 
     def test_the_contract_covers_the_whole_package(self) -> None:
         names = {name for _, name, _ in api_functions()}

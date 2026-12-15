@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 import frappe
-from frappe.core.doctype.error_log.error_log import ErrorLog
 
 from suite_cloud.tests.fixtures import (
     ROOT_DOMAIN,
@@ -146,10 +145,9 @@ def make_tenant(cluster, title: str = "acme.frappe.test", **fields):
 
 
 def error_log_count() -> int:
-    """Error Log lives on Frappe's log database as a virtual DocType, so raw SQL cannot see it,
-    and its list stops at one page of 20 rows; the controller counts them all."""
+    """Count Error Log rows without the list endpoint's page limit."""
 
-    return ErrorLog.get_count("Error Log")
+    return frappe.db.count("Error Log")
 
 
 def latest_error_log_method() -> str | None:
