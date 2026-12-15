@@ -1,6 +1,7 @@
 # Copyright (c) 2026, ZSoftly Technologies Inc. and contributors
 # For license information, please see license.txt
 
+from base64 import b64decode
 from unittest.mock import patch
 
 import frappe
@@ -83,6 +84,29 @@ class TestExternalCluster(IntegrationTestCase):
     def test_adoption_applies_the_plan_with_the_recovery_admin_and_activates(self) -> None:
         cluster = make_external_cluster()
         fake = FakeStalwart(base_url=BASE_URL, admin_user="admin", admin_password="recovery-secret")
+        recovery_authenticate = fake._authenticate
+
+        def authenticate_permanent_admin(header: str | None) -> str | None:
+            if account_id := recovery_authenticate(header):
+                return account_id
+            if not header or not header.startswith("Basic "):
+                return None
+            try:
+                username, password = b64decode(header.removeprefix("Basic ")).decode().split(":", 1)
+            except ValueError:
+                return None
+            account = fake.find("Account", name=cluster.admin_username)
+            if account is None:
+                return None
+            credentials = account.get("credentials") or {}
+            if (
+                username == cluster.admin_username
+                and password == credentials.get("0", {}).get("secret")
+                and account.get("roles") == {"@type": "Admin"}
+            ):
+                return account["id"]
+            return None
+
         fake.singletons["SystemSettings"] = {
             "services": {
                 "jmap": {"hostname": "before.example.test", "cleartext": True},
@@ -91,6 +115,7 @@ class TestExternalCluster(IntegrationTestCase):
         }
         with (
             fake.install(),
+            patch.object(fake, "_authenticate", side_effect=authenticate_permanent_admin),
             patch.object(bootstrap, "ensure_api_key") as minted,
             patch.object(type(cluster), "push_config", return_value={"created": {}}) as pushed,
         ):
@@ -99,9 +124,15 @@ class TestExternalCluster(IntegrationTestCase):
         pushed.assert_called_once()
         self.assertEqual(frappe.db.get_value("Stalwart Cluster", cluster.name, "status"), "Active")
         self.assertIn("admin", result["adopted"])  # the permanent administrator's plan reference
-        self.assertTrue(
-            any(a.get("name") == external.DEFAULT_ADMIN_USERNAME for a in fake.all("Account")),
-            "the permanent administrator account was created",
+        admin = fake.find("Account", name=external.DEFAULT_ADMIN_USERNAME)
+        self.assertIsNotNone(admin, "the permanent administrator account was created")
+        self.assertEqual(admin["roles"], {"@type": "Admin"})
+        self.assertEqual(
+            admin["credentials"]["0"],
+            {"@type": "Password", "secret": cluster.get_password("admin_password")},
+        )
+        self.assertEqual(
+            minted.call_args.args[1].connection.primary_accounts["urn:stalwart:jmap"], admin["id"]
         )
         self.assertEqual(
             fake.singletons["SystemSettings"]["services"]["jmap"],
