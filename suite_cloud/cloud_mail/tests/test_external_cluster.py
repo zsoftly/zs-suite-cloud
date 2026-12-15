@@ -17,13 +17,16 @@ NODE_LOCAL = {"Tracer", "DnsResolver", "AcmeProvider", "WebHook", "Metrics", "Mt
 
 
 def make_external_cluster(**fields):
+    cluster_fields = {
+        "externally_managed": 1,
+        "base_url": BASE_URL,
+        "jmap_hostname": JMAP_HOST,
+        **fields,
+    }
     return make_cluster(
         "k8s-1",
         multi_node=False,
-        externally_managed=1,
-        base_url=BASE_URL,
-        jmap_hostname=JMAP_HOST,
-        **fields,
+        **cluster_fields,
     )
 
 
@@ -80,6 +83,12 @@ class TestExternalCluster(IntegrationTestCase):
     def test_adoption_applies_the_plan_with_the_recovery_admin_and_activates(self) -> None:
         cluster = make_external_cluster()
         fake = FakeStalwart(base_url=BASE_URL, admin_user="admin", admin_password="recovery-secret")
+        fake.singletons["SystemSettings"] = {
+            "services": {
+                "jmap": {"hostname": "before.example.test", "cleartext": True},
+                "imap": {"hostname": "imap.example.test", "cleartext": False},
+            }
+        }
         with (
             fake.install(),
             patch.object(bootstrap, "ensure_api_key") as minted,
@@ -93,6 +102,14 @@ class TestExternalCluster(IntegrationTestCase):
         self.assertTrue(
             any(a.get("name") == external.DEFAULT_ADMIN_USERNAME for a in fake.all("Account")),
             "the permanent administrator account was created",
+        )
+        self.assertEqual(
+            fake.singletons["SystemSettings"]["services"]["jmap"],
+            {"hostname": JMAP_HOST, "cleartext": False},
+        )
+        self.assertEqual(
+            fake.singletons["SystemSettings"]["services"]["imap"],
+            {"hostname": "imap.example.test", "cleartext": False},
         )
 
     def test_adoption_needs_an_external_cluster(self) -> None:

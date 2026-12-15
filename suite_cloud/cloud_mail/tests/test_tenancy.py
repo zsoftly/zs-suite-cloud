@@ -279,7 +279,7 @@ class TestMailDomain(TenancyTestCase):
                 "domainId": domain_id,
                 "description": "Team",
                 "quotas": {"maxDiskQuota": 2 * gb},
-                "aliases": {"0": {"name": "crew", "domainId": domain_id, "enabled": True}},
+                "aliases": {"0": {"name": "crew", "domainId": domain_id, "enable": True}},
                 # Set by hand on the old server, as on bob below.
                 "permissions": {
                     "@type": "Merge",
@@ -300,7 +300,7 @@ class TestMailDomain(TenancyTestCase):
                 "timeZone": "Europe/Berlin",
                 "quotas": {"maxDiskQuota": gb, "maxEmails": 500},
                 "aliases": {
-                    "0": {"name": "ally", "domainId": domain_id, "enabled": False, "description": "old"}
+                    "0": {"name": "ally", "domainId": domain_id, "enable": False, "description": "old"}
                 },
                 "memberGroupIds": {group_id: True},
                 "roles": {"@type": "User"},
@@ -838,7 +838,7 @@ class TestMailAccount(TenancyTestCase):
         self.assertEqual(
             self.fake.get("Account", account.stalwart_id)["quotas"], {"maxDiskQuota": 2 * 1024**3}
         )
-        self.assertEqual(live["aliases"]["0"]["enabled"], False)
+        self.assertEqual(live["aliases"]["0"]["enable"], False)
         self.assertEqual(live["memberGroupIds"], {self.group.stalwart_id: True})
 
         account.set_password("another-pw")

@@ -278,7 +278,7 @@ class TestEgress(IntegrationTestCase):
         operations = {op["object"]: op for op in egress.cluster_operations(self.cluster)}
         route = operations["MtaRoute"]["value"]["egress-p1"]
         self.assertEqual(
-            (route["address"], route["port"], route["authUsername"]), (pool.hostname, 2525, "relay")
+            (route["host"], route["port"], route["authUsername"]), (pool.hostname, 2525, "relay")
         )
         self.assertEqual(route["authSecret"]["secret"], self.cluster.get_password("relay_password"))
         rules = egress.expression_rules(operations["MtaOutboundStrategy"]["value"]["route"])
@@ -319,7 +319,7 @@ class TestEgress(IntegrationTestCase):
         pool = self.make_pool()
         cluster.db_set("default_egress_pool", pool.name)
         push.resync_cluster(cluster)
-        self.assertEqual(self.fake.find("MtaRoute", name="egress-p2")["address"], pool.hostname)
+        self.assertEqual(self.fake.find("MtaRoute", name="egress-p2")["host"], pool.hostname)
         live = self.fake.singletons["MtaOutboundStrategy"]["route"]
         self.assertEqual([r["then"] for r in egress.expression_rules(live)], ["'local'"])
         self.assertEqual(live["else"], "'egress-p2'")

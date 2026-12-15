@@ -181,7 +181,7 @@ class RealStalwart:
             {
                 "@type": "Relay",
                 "name": SINK_ROUTE,
-                "address": "127.0.0.1",
+                "host": "127.0.0.1",
                 "port": self.sink.port,
                 "protocol": "smtp",
                 "implicitTls": False,

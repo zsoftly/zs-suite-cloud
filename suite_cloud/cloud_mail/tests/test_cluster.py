@@ -842,7 +842,7 @@ class TestStalwartCluster(IntegrationTestCase):
         )
         self.assertEqual(
             operations["SpamSettings"]["value"]["spamFilterRulesUrl"],
-            "https://github.com/stalwartlabs/spam-filter/releases/download/v3.0.4/spam-filter-rules.json.gz",
+            "https://github.com/stalwartlabs/spam-filter/releases/download/v3.0.1/spam-filter-rules.json.gz",
         )
         # The first normal start names a cluster role and checks its resolver for DNSSEC, so both
         # come before it with the pin.
