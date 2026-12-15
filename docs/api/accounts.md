@@ -100,7 +100,7 @@ Answers `{"<email>": {"disk_quota_gb": 5, "used_disk_bytes": 734003200}, …}` f
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
-| `emails` | array of strings, required | Up to 101 mailbox addresses, as a JSON body on a QUERY, or as the array's JSON text on a GET short enough for a request line |
+| `emails` | array of strings, required | Up to 101 mailbox addresses, encoded as JSON-array text in the GET query string |
 
 Answers `{"<email>": {"stalwart_id": "<opaque id>", "cluster": "<opaque cluster>"}, …}` for active primary mailbox addresses of the calling tenant. The method omits aliases, disabled or missing accounts, accounts owned by another tenant, and accounts without an ID or cluster. It returns `stalwart_id` as stored and derives `cluster` as an opaque key for comparing accounts. The method reads the Suite Cloud directory.
 
