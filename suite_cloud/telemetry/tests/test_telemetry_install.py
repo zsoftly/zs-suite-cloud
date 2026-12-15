@@ -90,7 +90,9 @@ class TestTelemetryInstall(IntegrationTestCase):
         cluster_push = (
             "suite_cloud.cloud_mail.doctype.stalwart_cluster.stalwart_cluster.StalwartCluster.push_config"
         )
-        gateway_push = "suite_cloud.cloud_mail.doctype.egress_gateway.egress_gateway.EgressGateway.push_config"
+        gateway_push = (
+            "suite_cloud.cloud_mail.doctype.egress_gateway.egress_gateway.EgressGateway.push_config"
+        )
 
         def titles(names: list[str]) -> set[str]:
             return {frappe.db.get_value("Server Job", name, "title") for name in names}

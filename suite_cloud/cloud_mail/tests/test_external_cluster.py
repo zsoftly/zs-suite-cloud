@@ -61,7 +61,9 @@ class TestExternalCluster(IntegrationTestCase):
 
         # A cluster Suite Cloud installs still gets every node-local object.
         installed = make_cluster("blr-2", hostname="mail.blr2.example.test", multi_node=False)
-        self.assertTrue({"Tracer", "DnsResolver", "AcmeProvider"} <= {op["object"] for op in plan.cluster_plan(installed)})
+        self.assertTrue(
+            {"Tracer", "DnsResolver", "AcmeProvider"} <= {op["object"] for op in plan.cluster_plan(installed)}
+        )
 
     def test_an_external_cluster_takes_no_nodes(self) -> None:
         cluster = make_external_cluster()

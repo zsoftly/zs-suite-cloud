@@ -7,7 +7,12 @@ from frappe.tests import IntegrationTestCase
 from suite_cloud.cloud_mail.cluster import egress, plan, telemetry
 from suite_cloud.cloud_mail.stalwart import forget_sessions
 from suite_cloud.cloud_mail.tests.fake_stalwart import FakeStalwart
-from suite_cloud.cloud_mail.tests.fixtures import activate_cluster, clear_request_cache, make_cluster, make_node
+from suite_cloud.cloud_mail.tests.fixtures import (
+    activate_cluster,
+    clear_request_cache,
+    make_cluster,
+    make_node,
+)
 from suite_cloud.telemetry import ERROR_EVENTS, WARN_EVENTS, WEBHOOK_EVENTS
 from suite_cloud.tests.fixtures import configure_settings
 

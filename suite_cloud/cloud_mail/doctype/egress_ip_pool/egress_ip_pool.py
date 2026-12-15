@@ -8,9 +8,9 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint
 
-from suite_cloud.dns.resolver import verify_ptr_record
 from suite_cloud.cloud_mail.cluster import dns, egress, naming, push
 from suite_cloud.cloud_mail.doctype.stalwart_node.stalwart_node import validate_ip
+from suite_cloud.dns.resolver import verify_ptr_record
 
 POOL_NAME = re.compile(r"^[a-z0-9]{1,8}$")
 FIRST_RELAY_PORT = 2525

@@ -8,7 +8,16 @@ from unittest.mock import call, patch
 import frappe
 
 from suite_cloud.api.mail import accounts, domains
-from suite_cloud.cloud_mail.cluster import bootstrap, egress, outbound_scan, plan, push, quota, rspamd, telemetry
+from suite_cloud.cloud_mail.cluster import (
+    bootstrap,
+    egress,
+    outbound_scan,
+    plan,
+    push,
+    quota,
+    rspamd,
+    telemetry,
+)
 from suite_cloud.cloud_mail.stalwart.errors import StalwartError
 from suite_cloud.cloud_mail.tests import fake_stalwart
 from suite_cloud.cloud_mail.tests.fixtures import make_node, make_store

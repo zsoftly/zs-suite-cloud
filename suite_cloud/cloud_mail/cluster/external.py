@@ -15,6 +15,8 @@ certificates (no ACME provider), DNS resolution, logging, the outbound scanner a
 telemetry push (both need a per-node token or sidecar Suite Cloud does not install).
 """
 
+from __future__ import annotations
+
 import re
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
@@ -39,18 +41,20 @@ HOSTNAME = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-)
 ADOPTABLE_STATUSES = ("Pending", "Failed", "Active")
 
 
-def is_external(target: "Document | None") -> bool:
+def is_external(target: Document | None) -> bool:
     return bool(target is not None and target.get("externally_managed"))
 
 
-def validate_cluster(cluster: "Document") -> None:
+def validate_cluster(cluster: Document) -> None:
     if not cluster.externally_managed:
         return
     if cluster.is_new() and (cluster.admin_username or "admin") == "admin":
         cluster.admin_username = DEFAULT_ADMIN_USERNAME
     url = urlparse(cluster.base_url or "")
     if url.scheme not in ("http", "https") or not url.hostname:
-        frappe.throw(_("Set the Base URL to the server's management URL, e.g. http://stalwart.mail.svc:8080."))
+        frappe.throw(
+            _("Set the Base URL to the server's management URL, e.g. http://stalwart.mail.svc:8080.")
+        )
     if url.path not in ("", "/"):
         frappe.throw(_("The Base URL is the server's root URL, without a path."))
     if cluster.jmap_hostname:
@@ -61,14 +65,14 @@ def validate_cluster(cluster: "Document") -> None:
         frappe.throw(_("An externally managed cluster holds no Stalwart Nodes; remove them first."))
 
 
-def validate_node(node: "Document", cluster: "Document") -> None:
+def validate_node(node: Document, cluster: Document) -> None:
     if is_external(cluster):
         frappe.throw(
             _("{0} is externally managed: its servers are deployed outside Suite Cloud.").format(cluster.name)
         )
 
 
-def adoption_plan(cluster: "Document") -> list[dict]:
+def adoption_plan(cluster: Document) -> list[dict]:
     """The cluster plan plus the permanent administrator, as the recovery stage applies it on a
     cluster Suite Cloud installs. The server already ran its first normal start, so its built-in
     roles and throttles exist and the disabled-accounts role and backstop can go in at once."""
@@ -76,7 +80,7 @@ def adoption_plan(cluster: "Document") -> list[dict]:
     return [*plan.cluster_plan(cluster), plan.admin_account_operation(cluster, domain="#default")]
 
 
-def adopt(cluster: "Document", username: str, password: str) -> dict:
+def adopt(cluster: Document, username: str, password: str) -> dict:
     """Applies the adoption plan with the recovery administrator, mints Suite Cloud's API key with
     the permanent administrator, then marks the cluster active and pushes the full plan."""
 

@@ -6,7 +6,6 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, now
 
-from suite_cloud.dns.resolver import verify_dns_record, verify_spf_record
 from suite_cloud.cloud_mail.cluster import dns as cluster_dns
 from suite_cloud.cloud_mail.cluster import push
 from suite_cloud.cloud_mail.cluster.zone import GROUPS, build_domain_records, group_summaries
@@ -22,6 +21,7 @@ from suite_cloud.cloud_mail.tenancy.addresses import (
     validate_domain_name,
     validate_email_address,
 )
+from suite_cloud.dns.resolver import verify_dns_record, verify_spf_record
 from suite_cloud.suite_cloud.doctype.dns_record.dns_record import delete_managed_records
 from suite_cloud.utils import dkim_algorithms, get_config, log_exception, utc_iso
 

@@ -20,7 +20,10 @@ def execute() -> None:
     job = frappe.qb.DocType("Server Job")
     (
         frappe.qb.update(job)
-        .set(job.variables_builder, Replace(job.variables_builder, "suite_cloud.mail.", "suite_cloud.cloud_mail."))
+        .set(
+            job.variables_builder,
+            Replace(job.variables_builder, "suite_cloud.mail.", "suite_cloud.cloud_mail."),
+        )
         .where(job.variables_builder.like("suite_cloud.mail.%"))
         .run()
     )

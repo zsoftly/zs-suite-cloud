@@ -35,7 +35,11 @@ def get_client(target: Document, timeout: tuple[float, float] = DEFAULT_TIMEOUT)
     password = target.get_password("admin_password", raise_exception=False)
     if token:
         info = ConnectionInfo(
-            get_base_url(target), token=token, timeout=timeout, verify_ssl=verify_tls(), pin_api_url=pinned(target)
+            get_base_url(target),
+            token=token,
+            timeout=timeout,
+            verify_ssl=verify_tls(),
+            pin_api_url=pinned(target),
         )
     elif password:
         info = ConnectionInfo(

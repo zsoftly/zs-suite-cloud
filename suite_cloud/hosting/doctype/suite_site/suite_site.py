@@ -7,9 +7,9 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from suite_cloud.cloud_mail.tenancy.addresses import validate_email_address
 from suite_cloud.hosting import domains, labels, sites
 from suite_cloud.hosting.central import site as site_api
-from suite_cloud.cloud_mail.tenancy.addresses import validate_email_address
 from suite_cloud.utils import get_config
 
 
