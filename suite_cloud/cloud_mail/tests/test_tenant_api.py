@@ -1,3 +1,4 @@
+from hashlib import sha256
 from unittest.mock import patch
 
 import frappe
@@ -6,6 +7,7 @@ from frappe.tests import IntegrationTestCase
 from suite_cloud.api.mail import accounts, domains, groups, mailing_lists, meta
 from suite_cloud.api.tenant import (
     ClusterUnavailableError,
+    InvalidInputError,
     TenantAddressError,
     TenantAuthError,
     TenantSuspendedError,
@@ -415,6 +417,48 @@ class TestDomainOwnership(TenantApiTestCase):
 
 
 class TestDirectoryApi(TenantApiTestCase):
+    def test_account_principals_are_active_tenant_primary_accounts(self) -> None:
+        domains.create_domain("acme.com")
+        self.verify("acme.com")
+        accounts.create_account("alice@acme.com", "secret-pw", aliases=["ally@acme.com"])
+        accounts.create_account("disabled@acme.com", "secret-pw")
+        accounts.create_account("missing-id@acme.com", "secret-pw")
+        accounts.create_account("missing-cluster@acme.com", "secret-pw")
+        accounts.set_account_enabled("disabled@acme.com", False)
+        frappe.db.set_value("Mail Account", "alice@acme.com", "stalwart_id", "opaque/principal=42")
+        frappe.db.set_value("Mail Account", "missing-id@acme.com", "stalwart_id", "")
+        frappe.db.set_value("Mail Account", "missing-cluster@acme.com", "cluster", "")
+
+        self.act_as(self.other)
+        domains.create_domain("other.com")
+        self.verify("other.com")
+        accounts.create_account("alice@other.com", "secret-pw")
+        self.act_as(self.tenant)
+
+        calls = len(self.fake.calls)
+        self.assertEqual(
+            accounts.get_account_principals(
+                [
+                    " ALICE@ACME.COM ",
+                    "ally@acme.com",
+                    "disabled@acme.com",
+                    "missing-id@acme.com",
+                    "missing-cluster@acme.com",
+                    "alice@other.com",
+                    "nobody@acme.com",
+                ]
+            ),
+            {
+                "alice@acme.com": {
+                    "stalwart_id": "opaque/principal=42",
+                    "cluster": sha256(self.cluster.name.encode()).hexdigest(),
+                }
+            },
+        )
+        self.assertEqual(len(self.fake.calls), calls)
+        with self.assertRaises(InvalidInputError):
+            accounts.get_account_principals([f"account{i}@acme.com" for i in range(102)])
+
     def test_domain_account_group_list_flow(self) -> None:
         domain = domains.create_domain("Acme.com", description="Main")
         self.assertEqual(domain["domain"], "acme.com")

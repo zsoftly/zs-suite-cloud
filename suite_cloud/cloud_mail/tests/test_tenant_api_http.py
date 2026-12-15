@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import get_test_client
 
-from suite_cloud.api.mail import domains
+from suite_cloud.api.mail import accounts, domains
 from suite_cloud.cloud_mail.tests.test_tenant_api import TenantApiTestCase
 from suite_cloud.tests.fixtures import production_logging
 
@@ -109,3 +109,19 @@ class TestHttpContract(TenantApiTestCase):
         status, body = self.request("DELETE", "mail.domains.delete_domain", domain="acme.com")
         self.assertEqual((status, body), (204, None))
         self.assertFalse(frappe.db.exists("Mail Domain", "acme.com"))
+
+    def test_account_principals_uses_a_json_array_in_the_get_query(self) -> None:
+        domains.create_domain("acme.com")
+        self.verify("acme.com")
+        email = "alice@acme.com"
+        accounts.create_account(email, "secret-pw")
+        method = "mail.accounts.get_account_principals"
+
+        status, body = self.request("GET", method, emails='["alice@acme.com"]')
+        self.assertEqual(status, 200)
+        self.assertEqual(set(body["data"]), {email})
+        self.assertEqual(set(body["data"][email]), {"stalwart_id", "cluster"})
+        for verb in ("QUERY", "POST"):
+            with self.subTest(verb=verb):
+                status, body = self.request(verb, method, emails=[email])
+                self.assertEqual((status, body["errors"][0]["type"]), (403, "PermissionError"))

@@ -1,4 +1,5 @@
 from contextlib import suppress
+from hashlib import sha256
 
 import frappe
 from frappe import _
@@ -25,6 +26,7 @@ from suite_cloud.cloud_mail.doctype.mail_send_usage.mail_send_usage import usage
 from suite_cloud.cloud_mail.tenancy import account_credentials, sync
 from suite_cloud.cloud_mail.tenancy import quotas as quota_rows
 from suite_cloud.cloud_mail.tenancy.account_credentials import API_KEYS, APP_PASSWORDS, Kind
+from suite_cloud.cloud_mail.tenancy.addresses import validate_email_address
 from suite_cloud.cloud_mail.tenancy.usage import used_disk_by_name
 from suite_cloud.utils import local_datetime
 
@@ -87,6 +89,46 @@ def get_quotas(emails: list[str] | str) -> dict:
     usage = used_disk_by_name(rows)
     return {
         row.name: {"disk_quota_gb": quotas[row.name], "used_disk_bytes": usage.get(row.name)} for row in rows
+    }
+
+
+ACCOUNT_PRINCIPAL_LOOKUP_LIMIT = 101
+
+
+def _opaque_cluster(cluster: str) -> str:
+    """A stable equality key that does not disclose the cluster's stored name."""
+
+    return sha256(cluster.encode()).hexdigest()
+
+
+@frappe.whitelist(methods=["GET"])
+@mail_api
+def get_account_principals(emails: list[str] | str) -> dict:
+    """``{email: {stalwart_id, cluster}}`` for active tenant accounts among ``emails``.
+
+    The opaque account ids are for a tenant's trusted mail integrations. This only reads the
+    Suite Cloud directory: it does not ask a Stalwart cluster to resolve names or aliases.
+    """
+
+    wanted = list(
+        dict.fromkeys(
+            validate_email_address(email) for email in as_list(emails, ACCOUNT_PRINCIPAL_LOOKUP_LIMIT)
+        )
+    )
+    if not wanted:
+        return {}
+    rows = frappe.get_all(
+        "Mail Account",
+        filters=visible("Mail Account", {"name": ["in", wanted], "enabled": 1}),
+        fields=["name", "stalwart_id", "cluster"],
+    )
+    return {
+        row.name: {"stalwart_id": row.stalwart_id, "cluster": _opaque_cluster(row.cluster)}
+        for row in rows
+        if isinstance(row.stalwart_id, str)
+        and row.stalwart_id.strip()
+        and isinstance(row.cluster, str)
+        and row.cluster.strip()
     }
 
 
