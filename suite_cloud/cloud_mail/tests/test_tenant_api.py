@@ -501,6 +501,11 @@ class TestDirectoryApi(TenantApiTestCase):
         self.fake.find("Account", name="sales")["usedDiskQuota"] = 512
         self.assertEqual(groups.list_groups()["items"][0]["used_disk_bytes"], 512)
         self.assertEqual(groups.get_group("sales@acme.com")["used_disk_bytes"], 512)
+        # The group's principal id comes with it, in one read and in a list page alike.
+        sales_id = frappe.db.get_value("Mail Group", "sales@acme.com", "stalwart_id")
+        self.assertTrue(sales_id)
+        self.assertEqual(groups.get_group("sales@acme.com")["stalwart_id"], sales_id)
+        self.assertEqual(groups.list_groups()["items"][0]["stalwart_id"], sales_id)
         # The property asks the cluster only after the desk form opts in on load.
         doc = frappe.get_doc("Mail Account", "alice@acme.com")
         self.assertIsNone(doc.used_disk_bytes)

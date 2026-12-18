@@ -125,6 +125,9 @@ def group_payload(
     return {
         "email": row.email,
         "domain": row.domain,
+        # The group's own principal id, so a tenant's mail integration can name it in a calendar share
+        # without asking the cluster's directory, which ordinary users may not query.
+        "stalwart_id": row.stalwart_id or None,
         "description": row.description,
         "disable_receiving": bool(row.disable_receiving),
         "disk_quota_gb": round(cint(quotas.get(DISK_QUOTA)) / GB, 6),
