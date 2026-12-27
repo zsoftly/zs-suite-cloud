@@ -7,6 +7,7 @@ Module `suite_cloud.api.mail.accounts`, plus `mail.meta.get_account_options`. Th
 | `mail.accounts.list_accounts` | GET | A page of accounts |
 | `mail.accounts.get_account` | GET | One account with its disk usage |
 | `mail.accounts.get_quotas` | GET | Disk quota and usage for up to 500 addresses at once |
+| `mail.accounts.get_account_principals` | GET | Opaque Stalwart account ids for up to 101 active mailbox addresses |
 | `mail.accounts.get_send_usage` | GET | Sent and refused recipients per day and month |
 | `mail.accounts.create_account` | POST | Creates a mailbox and returns its app password once |
 | `mail.accounts.update_account` | PATCH | Changes the name, description, quotas, send limits, locale, time zone or receiving |
@@ -94,6 +95,14 @@ Takes `email`. Returns the account object with its usage.
 | `emails` | array of strings, required | Up to 500 addresses, as a JSON body on a QUERY, or as the array's JSON text on a GET short enough for a request line |
 
 Answers `{"<email>": {"disk_quota_gb": 5, "used_disk_bytes": 734003200}, …}` for the tenant's accounts among them; a `disk_quota_gb` of 0 means no limit. Addresses that are not the tenant's accounts are left out. The quotas are one query and the usage one cluster call per batch, so a list page can show both for every row.
+
+## `get_account_principals`
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `emails` | array of strings, required | Up to 101 mailbox addresses, encoded as JSON-array text in the GET query string |
+
+Answers `{"<email>": {"stalwart_id": "<opaque id>", "cluster": "<opaque cluster>"}, …}` for active primary mailbox addresses of the calling tenant. The method omits aliases, disabled or missing accounts, accounts owned by another tenant, and accounts without an ID or cluster. It returns `stalwart_id` as stored and derives `cluster` as an opaque key for comparing accounts. The method reads the Suite Cloud directory.
 
 ## `get_send_usage`
 

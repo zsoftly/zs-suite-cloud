@@ -8,7 +8,7 @@ from frappe.tests import UnitTestCase
 from suite_cloud.api import email, sending_limits, telemetry, tenant
 from suite_cloud.api.mail import accounts, dmarc, domains, groups, mailing_lists, meta, tls
 from suite_cloud.api.tenant import InvalidInputError, api_errors, as_datetime, as_list
-from suite_cloud.mail.stalwart.errors import (
+from suite_cloud.cloud_mail.stalwart.errors import (
     StalwartError,
     StalwartRejectedError,
     StalwartUnauthorizedError,
@@ -50,7 +50,7 @@ class TestApiVerbs(UnitTestCase):
             methods = frappe.allowed_http_methods_for_whitelisted_func[function]
             verb = expected_verb(name)
             with self.subTest(path):
-                self.assertEqual(methods, ("GET", "QUERY") if verb == "GET" else (verb,))
+                self.assertEqual(methods, [verb])
 
     def test_the_contract_covers_the_whole_package(self) -> None:
         names = {name for _, name, _ in api_functions()}

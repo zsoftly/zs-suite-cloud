@@ -317,6 +317,6 @@ class TestSignupContract(IntegrationTestCase):
         for name, function in self.functions():
             names.add(name)
             with self.subTest(name):
-                self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[function], ("POST",))
+                self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[function], ["POST"])
                 self.assertIn(function, frappe.guest_methods)
         self.assertEqual(names, {"create_request", "verify_otp", "get_status"})
