@@ -71,6 +71,14 @@ class HostingFixtures:
             patch(
                 "suite_cloud.cloud_mail.doctype.mail_domain.mail_domain.verify_spf_record", return_value=True
             ),
+            patch(
+                "suite_cloud.cloud_mail.doctype.mail_domain.mail_domain.verify_dmarc_record",
+                return_value=True,
+            ),
+            patch(
+                "suite_cloud.cloud_mail.doctype.mail_domain.mail_domain.verify_tls_rpt_record",
+                return_value=True,
+            ),
             *(
                 []
                 if real_mail

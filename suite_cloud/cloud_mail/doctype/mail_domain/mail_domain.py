@@ -21,7 +21,12 @@ from suite_cloud.cloud_mail.tenancy.addresses import (
     validate_domain_name,
     validate_email_address,
 )
-from suite_cloud.dns.resolver import verify_dns_record, verify_spf_record
+from suite_cloud.dns.resolver import (
+    verify_dmarc_record,
+    verify_dns_record,
+    verify_spf_record,
+    verify_tls_rpt_record,
+)
 from suite_cloud.suite_cloud.doctype.dns_record.dns_record import delete_managed_records
 from suite_cloud.utils import dkim_algorithms, get_config, log_exception, utc_iso
 
@@ -190,7 +195,7 @@ class MailDomain(Document):
             catch_all_address=self.catch_all_address or None,
             sub_addressing=bool(self.sub_addressing),
             allow_relaying=bool(self.allow_relaying),
-            report_address_uri=f"mailto:postmaster@{self.domain_name}",
+            report_address_uri=f"mailto:{self.report_address}",
         )
 
     def stalwart_patch(self) -> dict:
@@ -284,11 +289,23 @@ class MailDomain(Document):
         return {"inconclusive": inconclusive, "is_verified": bool(self.is_verified), **self.records_payload()}
 
     def verify_dns_row(self, row: Document) -> bool | None:
-        """SPF passes on any record that includes the cluster's, so the owner can merge other senders."""
+        """SPF passes on any record that includes the cluster's, so the owner can merge other senders.
+        DMARC and TLS-RPT pass on the owner's own record while it enforces (DMARC) and still sends
+        reports to the address the cluster keeps them at."""
 
         if row.category == "SPF":
             return verify_spf_record(row.fqdn, cluster_dns.spf_include(self.get_cluster()))
+        if row.category == "DMARC":
+            return verify_dmarc_record(row.fqdn, self.report_address)
+        if row.category == "TLS-RPT":
+            return verify_tls_rpt_record(row.fqdn, self.report_address)
         return verify_dns_record(row.fqdn, row.record_type, self.expected_value(row))
+
+    @property
+    def report_address(self) -> str:
+        """Where the domain's DMARC and TLS reports go: the cluster intercepts postmaster@ mail."""
+
+        return f"postmaster@{self.domain_name}"
 
     def compute_is_verified(self) -> bool:
         """SPF and DMARC must verify, plus at least one DKIM selector.

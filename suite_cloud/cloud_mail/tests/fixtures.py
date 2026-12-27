@@ -94,12 +94,14 @@ def verified_ownership():
 
 @contextmanager
 def resolved_domain_records(verified: bool | None):
-    """Every Mail Domain record lookup, SPF included, returns ``verified``."""
+    """Every Mail Domain record lookup, SPF, DMARC and TLS-RPT included, returns ``verified``."""
 
     module = "suite_cloud.cloud_mail.doctype.mail_domain.mail_domain"
     with (
         patch(f"{module}.verify_dns_record", return_value=verified),
         patch(f"{module}.verify_spf_record", return_value=verified),
+        patch(f"{module}.verify_dmarc_record", return_value=verified),
+        patch(f"{module}.verify_tls_rpt_record", return_value=verified),
     ):
         yield
 
