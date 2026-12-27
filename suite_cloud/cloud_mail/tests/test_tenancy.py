@@ -604,10 +604,15 @@ class TestMailDomain(TenancyTestCase):
         with (
             patch(f"{module}.verify_dns_record", side_effect=resolve),
             patch(f"{module}.verify_spf_record", return_value=True) as spf,
+            patch(f"{module}.verify_dmarc_record", return_value=True) as dmarc,
+            patch(f"{module}.verify_tls_rpt_record", return_value=True) as tls_rpt,
         ):
             result = domain.verify_dns_records()
-        # SPF passes on any record that includes the cluster's, not only on the suggested one.
+        # SPF passes on any record that includes the cluster's, not only on the suggested one;
+        # DMARC and TLS-RPT on any record that keeps the address the cluster takes reports at.
         spf.assert_called_once_with("acme.com", f"spf.{domain.get_cluster().default_domain}")
+        dmarc.assert_called_once_with("_dmarc.acme.com", "postmaster@acme.com")
+        tls_rpt.assert_called_once_with("_smtp._tls.acme.com", "postmaster@acme.com")
         self.assertTrue(result["is_verified"])  # DKIM rows kept their verified state
         self.assertEqual(result["inconclusive"], 1)  # the one DKIM row
 
