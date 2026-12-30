@@ -68,6 +68,9 @@ class JMAPConnection:
         self.info = info
         self._store = session_store
         self._http = http_session_factory()
+        if allowed_host is not None:
+            # Requests can otherwise replace the report Bearer token with .netrc credentials.
+            self._http.trust_env = False
         self._http.verify = True if allowed_host is not None else info.verify_ssl
         if info.token:
             self._http.headers["Authorization"] = f"Bearer {info.token}"

@@ -12,17 +12,20 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import frappe
 from frappe.model.base_document import get_controller
 from frappe.model.document import Document
 from frappe.utils import add_days, cint, get_datetime, now_datetime
 
-from suite_cloud.cloud_mail.stalwart import get_client, has_credentials
-from suite_cloud.utils import get_config, local_datetime, log_exception, utc_iso
+from suite_cloud.cloud_mail.stalwart import StalwartClient, get_client, has_credentials
+from suite_cloud.cloud_mail.stalwart.connection import ConnectionInfo, JMAPConnection
+from suite_cloud.utils import assert_test_host, get_config, local_datetime, log_exception, utc_iso
 
 DEFAULT_RETENTION_DAYS = 90
 REPORT_LOCK_SECONDS = 900  # Longer than the report Job's ten-minute deadline.
+REPORT_API_KEY = Path("/run/mail-aggregate-reports/api-key")
 RELEASE_MARKERS = {
     "pending.digest",
     "pending.manifest",
@@ -79,21 +82,36 @@ def _check_release_state(state: Path) -> None:
         raise RuntimeError("Unapproved release")
 
 
+def _report_client(base_url: str, allowed_host: str, pin_api_url: bool) -> StalwartClient:
+    """Use only the mounted report key and a fresh session for this cycle."""
+
+    assert_test_host(urlsplit(base_url).hostname)
+    token = REPORT_API_KEY.read_bytes().removesuffix(b"\n").decode("ascii")
+    if not re.fullmatch(r"[!-~]+", token):
+        raise RuntimeError("Invalid report key")
+    info = ConnectionInfo(base_url, token=token, pin_api_url=pin_api_url)
+    return StalwartClient(JMAPConnection(info, allowed_host=allowed_host))
+
+
 def _fetch_cycle(state: Path) -> dict[str, int]:
     from suite_cloud.cloud_mail.doctype.dmarc_report.dmarc_report import DMARC_REPORTS
     from suite_cloud.cloud_mail.doctype.tls_report.tls_report import TLS_REPORTS
 
-    clusters = frappe.get_all("Stalwart Cluster", {"enabled": 1, "status": "Active"}, pluck="name")
-    if not clusters:
-        raise RuntimeError("Missing active cluster")
-    counts = {"clusters": len(clusters), "dmarc": 0, "tls": 0}
-    for name in clusters:
-        cluster = frappe.get_doc("Stalwart Cluster", name)
-        if not has_credentials(cluster):
-            raise RuntimeError("Missing report credentials")
-        for key, reports in (("dmarc", DMARC_REPORTS), ("tls", TLS_REPORTS)):
-            _check_release_state(state)
-            counts[key] += reports.fetch(cluster, strict=True)
+    host = os.environ["SUITE_CLOUD_REPORTS_ALLOWED_HOST"]
+    clusters = frappe.get_all(
+        "Stalwart Cluster",
+        filters={"enabled": 1, "status": "Active"},
+        fields=["name", "base_url", "externally_managed"],
+    )
+    matches = [row for row in clusters if urlsplit(row.base_url).hostname == host]
+    if len(matches) != 1:
+        raise RuntimeError("Expected one active report cluster")
+    cluster = matches[0]
+    client = _report_client(cluster.base_url, host, bool(cluster.externally_managed))
+    counts = {"clusters": 1}
+    for key, reports in (("dmarc", DMARC_REPORTS), ("tls", TLS_REPORTS)):
+        _check_release_state(state)
+        counts[key] = reports.copy_new(cluster.name, client, strict=True)
     return counts
 
 
@@ -130,7 +148,12 @@ class ReceivedReports:
             if not frappe.in_test:
                 frappe.db.commit()
 
-    def fetch(self, cluster: Document, *, strict: bool = False) -> int:
+    def fetch(self, cluster: Document) -> int:
+        """Run the scheduled import using the cluster's management client."""
+
+        return self.copy_new(cluster.name, get_client(cluster), strict=False)
+
+    def copy_new(self, cluster: str, client: StalwartClient, *, strict: bool) -> int:
         """Stores the cluster's reports that are new here; returns how many were added.
 
         Ids are the only thing asked of the cluster up front, so an hourly run on a cluster with
@@ -139,12 +162,8 @@ class ReceivedReports:
         job instead requires a complete response and propagates failures to the cycle rollback.
         """
 
-        if strict:
-            client = get_client(cluster, allowed_host=os.environ["SUITE_CLOUD_REPORTS_ALLOWED_HOST"])
-        else:
-            client = get_client(cluster)
         service = getattr(client, self.service)
-        stored = set(frappe.get_all(self.doctype, {"cluster": cluster.name}, pluck="stalwart_id"))
+        stored = set(frappe.get_all(self.doctype, filters={"cluster": cluster}, pluck="stalwart_id"))
         # Deduplicated: an id the cluster lists twice must be stored once, not logged as a failure.
         new_ids = list(dict.fromkeys(id for id in service.iter_ids(strict=strict) if id not in stored))
         objects = service.get_many(new_ids)
@@ -157,7 +176,7 @@ class ReceivedReports:
             if not strict:
                 frappe.db.savepoint(savepoint)
             try:
-                doc = controller.from_stalwart(cluster.name, obj)
+                doc = controller.from_stalwart(cluster, obj)
                 if strict and doc.tenant and not _owned_for_report(doc, obj):
                     doc.tenant = None
                 doc.insert(ignore_permissions=True)
@@ -165,7 +184,7 @@ class ReceivedReports:
                 if strict:
                     raise
                 frappe.db.rollback(save_point=savepoint)
-                log_exception(f"{self.doctype} {obj.get('id')} on {cluster.name} could not be stored")
+                log_exception(f"{self.doctype} {obj.get('id')} on {cluster} could not be stored")
                 continue
             added += 1
         return added
