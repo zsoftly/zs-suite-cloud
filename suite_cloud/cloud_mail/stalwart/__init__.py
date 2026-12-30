@@ -24,9 +24,7 @@ SESSION_CACHE_KEY = "suite_cloud:stalwart:sessions"
 DEFAULT_TIMEOUT = (15.0, 60.0)
 
 
-def get_client(
-    target: Document, timeout: tuple[float, float] = DEFAULT_TIMEOUT, *, allowed_host: str | None = None
-) -> StalwartClient:
+def get_client(target: Document, timeout: tuple[float, float] = DEFAULT_TIMEOUT) -> StalwartClient:
     """Returns the management client for a Stalwart Cluster or Egress Gateway document.
 
     Prefers the stored API key; without one it falls back to the admin password so a target
@@ -62,7 +60,7 @@ def get_client(
     # Cached sessions are keyed on the credential so a rotated key or password never reuses one.
     secret = hashlib.sha1((token or password).encode()).hexdigest()
     store = session_store(f"{target.doctype}:{target.name}:{secret}")
-    return StalwartClient(JMAPConnection(info, session_store=store, allowed_host=allowed_host))
+    return StalwartClient(JMAPConnection(info, session_store=store))
 
 
 def pinned(target: Document) -> bool:

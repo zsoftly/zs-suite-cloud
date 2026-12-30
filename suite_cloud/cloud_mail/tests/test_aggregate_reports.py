@@ -33,10 +33,14 @@ class TestAggregateReports(TestCase):
         self.frappe.local.site = self.site.name
         self.frappe.get_site_path.return_value = str(self.site)
         self.frappe.get_all.side_effect = self.rows
-        self.names = ["cluster.test"]
+        self.key = self.state.parent / "api-key"
+        self.key.write_text("report-test-key\n")
+        self.server.add_token("report-test-key")
+        self.enterContext(patch.object(reports, "REPORT_API_KEY", self.key))
         self.stored = {}
         self.cluster = Mock()
-        self.cluster.name = self.names[0]
+        self.cluster.name = "cluster.test"
+        self.cluster.externally_managed = False
         self.cluster.doctype = "Stalwart Cluster"
         self.cluster.base_url = self.server.base_url
         self.cluster.get.return_value = False
@@ -44,13 +48,13 @@ class TestAggregateReports(TestCase):
         self.cluster.get_password.side_effect = lambda key, **kwargs: (
             self.server.admin_password if key == "admin_password" else None
         )
-        self.frappe.get_doc.return_value = self.cluster
+        self.clusters = [self.cluster]
         self.lock = self.frappe.cache.lock.return_value
         self.controller = self.enterContext(patch.object(reports, "get_controller")).return_value
         self.controller.from_stalwart.return_value.tenant = None
         self.log = self.enterContext(patch.object(reports, "log_exception"))
         self.enterContext(patch.object(stalwart, "verify_tls", return_value=True))
-        self.enterContext(patch.object(stalwart, "session_store", return_value=None))
+        self.session_store = self.enterContext(patch.object(stalwart, "session_store", return_value=None))
         config = SimpleNamespace(
             environ={
                 "SUITE_CLOUD_REPORTS_ALLOWED_HOST": "mail.test",
@@ -59,11 +63,13 @@ class TestAggregateReports(TestCase):
         )
         self.enterContext(patch.object(reports, "os", config))
 
-    def rows(self, doctype, filters, pluck):
+    def rows(self, doctype, fields=None, filters=None, *, pluck=None):
         if doctype == "Stalwart Cluster":
             self.assertEqual(filters, {"enabled": 1, "status": "Active"})
-            self.assertEqual(pluck, "name")
-            return self.names
+            self.assertEqual(fields, ["name", "base_url", "externally_managed"])
+            return self.clusters
+        self.assertIsNone(fields)
+        self.assertEqual(filters, {"cluster": self.cluster.name})
         self.assertEqual(pluck, "stalwart_id")
         return self.stored.get((doctype, filters["cluster"]), [])
 
@@ -73,6 +79,7 @@ class TestAggregateReports(TestCase):
         trace = "".join(traceback.format_exception(error.exception))
         self.assertNotIn("cluster.test", trace)
         self.assertNotIn("private detail", trace)
+        self.assertNotIn("report-test-key", trace)
         self.frappe.db.commit.assert_not_called()
         self.log.assert_not_called()
 
@@ -98,28 +105,55 @@ class TestAggregateReports(TestCase):
             "mail.test:suite_cloud:aggregate-reports", timeout=900, blocking_timeout=0
         )
 
-    def test_empty_cycle_and_multiple_clusters(self):
-        self.names.append("other.test")
-        self.frappe.get_doc.side_effect = lambda _, name: self.cluster_for(name)
-        self.assertEqual(reports.fetch_aggregate_reports(), {"clusters": 2, "dmarc": 0, "tls": 0})
-        self.assertEqual(
-            self.frappe.get_doc.call_args_list, [call("Stalwart Cluster", name) for name in self.names]
-        )
-        self.assertEqual(len(self.server.calls), 4)
+    def assert_no_management_access(self):
+        self.frappe.get_doc.assert_not_called()
+        self.frappe.get_cached_doc.assert_not_called()
+        self.cluster.get_password.assert_not_called()
+        self.session_store.assert_not_called()
+
+    def test_only_matching_cluster_uses_fresh_mounted_key_each_cycle(self):
+        self.clusters.insert(0, SimpleNamespace(name="other.test", base_url="https://other.test"))
+        with patch.object(self.server, "_authenticate", wraps=self.server._authenticate) as auth:
+            counts = {"clusters": 1, "dmarc": 0, "tls": 0}
+            self.assertEqual(reports.fetch_aggregate_reports(), counts)
+            self.key.write_text("rotated-test-key")
+            self.server.add_token("rotated-test-key")
+            self.assertEqual(reports.fetch_aggregate_reports(), counts)
+            # One discovery and two report queries per cycle.
+            self.assertEqual(
+                auth.call_args_list,
+                [call("Bearer report-test-key")] * 3 + [call("Bearer rotated-test-key")] * 3,
+            )
+        self.assert_no_management_access()
         self.controller.from_stalwart.assert_not_called()
 
-    def cluster_for(self, name):
-        self.cluster.name = name
-        return self.cluster
-
-    def test_no_active_cluster_or_missing_credentials_fails(self):
-        self.names.clear()
-        self.assert_cycle_fails()
-        self.names.extend(["cluster.test", "other.test"])
-        with patch.object(reports, "has_credentials", side_effect=[True, False]):
+    def test_missing_or_duplicate_active_source_fails_before_discovery(self):
+        duplicate = SimpleNamespace(name="alias.test", base_url="https://mail.test:443/")
+        with patch.object(connection, "http_session_factory") as factory:
+            self.clusters = []
             self.assert_cycle_fails()
-        self.assertEqual(len(self.server.calls), 2)
-        self.frappe.db.rollback.assert_called()
+            self.clusters = [self.cluster, duplicate]
+            self.assert_cycle_fails()
+            factory.assert_not_called()
+        self.assert_no_management_access()
+
+    def test_missing_or_malformed_key_fails_before_discovery(self):
+        with patch.object(connection, "http_session_factory") as factory:
+            self.key.unlink()
+            self.assert_cycle_fails()
+            for data in (b"", b" ", b"\n", b"report-test-key\nsecond", b"\x00", b"\xff"):
+                self.key.write_bytes(data)
+                self.assert_cycle_fails()
+            factory.assert_not_called()
+        self.assert_no_management_access()
+
+    def test_rejected_key_does_not_fall_back_to_management_access(self):
+        self.server.tokens.clear()
+        with patch.object(self.server, "_authenticate", wraps=self.server._authenticate) as auth:
+            self.assert_cycle_fails()
+            auth.assert_called_once_with("Bearer report-test-key")
+        self.assert_no_management_access()
+        self.frappe.db.rollback.assert_called_once_with()
 
     def test_partial_query_or_missing_object_fails(self):
         with patch.object(self.server, "_query", return_value={}):
@@ -253,6 +287,7 @@ class TestAggregateReports(TestCase):
         self.lock.__exit__.assert_called_once()
 
     def test_scheduled_ingest_still_skips_and_logs_malformed_objects(self):
+        self.key.unlink()
         self.server._add("DmarcExternalReport", {})
         self.server._add("DmarcExternalReport", {})
         self.controller.from_stalwart.return_value.insert.side_effect = [ValueError(), None]
@@ -360,6 +395,7 @@ class TestAggregateReports(TestCase):
             http.request.return_value.status_code = 302
             self.assert_cycle_fails()
             self.assertTrue(http.verify)
+            self.assertFalse(http.trust_env)
             self.assertFalse(http.request.call_args.kwargs["allow_redirects"])
             http.request.return_value.status_code = 200
             http.request.return_value.json.return_value = {
