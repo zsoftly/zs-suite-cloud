@@ -6,8 +6,12 @@ DocType per kind, attributed to the tenant that holds the domain, so a tenant ke
 than the cluster does and reads it through the tenant API without ever touching the cluster.
 """
 
+import fcntl
 import json
+import os
+import re
 from dataclasses import dataclass
+from pathlib import Path
 
 import frappe
 from frappe.model.base_document import get_controller
@@ -18,6 +22,79 @@ from suite_cloud.cloud_mail.stalwart import get_client, has_credentials
 from suite_cloud.utils import get_config, local_datetime, log_exception, utc_iso
 
 DEFAULT_RETENTION_DAYS = 90
+REPORT_LOCK_SECONDS = 900  # Longer than the report Job's ten-minute deadline.
+RELEASE_MARKERS = {
+    "pending.digest",
+    "pending.manifest",
+    "unverified.digest",
+    "flags.json",
+    "restore.checkpoint",
+    "scrub.pending",
+}
+
+
+def fetch_aggregate_reports() -> dict[str, int]:
+    """Bench only. Commit one complete DMARC and TLS cycle or fail without disclosing report data."""
+
+    try:
+        state = Path(frappe.get_site_path()).parent / ".corp-erp-release"
+        with (
+            (state / "volume.lock").open("rb") as volume,
+            frappe.cache.lock(
+                f"{frappe.local.site}:suite_cloud:aggregate-reports",
+                timeout=REPORT_LOCK_SECONDS,
+                blocking_timeout=0,
+            ) as lock,
+        ):
+            # The release hooks hold an exclusive flock on the same inode.
+            fcntl.flock(volume, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            try:
+                _check_release_state(state)
+                counts = _fetch_cycle(state)
+                _check_release_state(state)
+                if not lock.owned():
+                    raise RuntimeError("Report lock expired")
+                if not frappe.in_test:
+                    frappe.db.commit()
+                return counts
+            except Exception:
+                frappe.db.rollback()
+                raise
+    except Exception:
+        # Discovery, validation and even rollback errors can carry URLs, SQL or report contents.
+        raise RuntimeError("Aggregate report ingestion failed") from None
+
+
+def _check_release_state(state: Path) -> None:
+    # Site scheduler settings are independent of maintenance and are deliberately ignored.
+    if frappe.conf.get("maintenance_mode") or frappe.flags.in_migrate:
+        raise RuntimeError("Site unavailable")
+    if any(entry.name in RELEASE_MARKERS for entry in state.iterdir()):
+        raise RuntimeError("Release in progress")
+    # A queued Job can outlive its approved release. PostSync writes exactly one digest and LF.
+    approved = os.environ["SUITE_CLOUD_REPORTS_APPROVED_DIGEST"]
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", approved):
+        raise RuntimeError("Invalid release approval")
+    if (state / "deployed.digest").read_bytes() != f"{approved}\n".encode("ascii"):
+        raise RuntimeError("Unapproved release")
+
+
+def _fetch_cycle(state: Path) -> dict[str, int]:
+    from suite_cloud.cloud_mail.doctype.dmarc_report.dmarc_report import DMARC_REPORTS
+    from suite_cloud.cloud_mail.doctype.tls_report.tls_report import TLS_REPORTS
+
+    clusters = frappe.get_all("Stalwart Cluster", {"enabled": 1, "status": "Active"}, pluck="name")
+    if not clusters:
+        raise RuntimeError("Missing active cluster")
+    counts = {"clusters": len(clusters), "dmarc": 0, "tls": 0}
+    for name in clusters:
+        cluster = frappe.get_doc("Stalwart Cluster", name)
+        if not has_credentials(cluster):
+            raise RuntimeError("Missing report credentials")
+        for key, reports in (("dmarc", DMARC_REPORTS), ("tls", TLS_REPORTS)):
+            _check_release_state(state)
+            counts[key] += reports.fetch(cluster, strict=True)
+    return counts
 
 
 @dataclass(frozen=True)
@@ -53,26 +130,40 @@ class ReceivedReports:
             if not frappe.in_test:
                 frappe.db.commit()
 
-    def fetch(self, cluster: Document) -> int:
+    def fetch(self, cluster: Document, *, strict: bool = False) -> int:
         """Stores the cluster's reports that are new here; returns how many were added.
 
         Ids are the only thing asked of the cluster up front, so an hourly run on a cluster with
         nothing new costs one query. The caller owns the transaction; a malformed report is rolled
-        back to its savepoint, logged and skipped without losing the rest.
+        back to its savepoint, logged and skipped without losing the rest. The isolated bench
+        job instead requires a complete response and propagates failures to the cycle rollback.
         """
 
-        service = getattr(get_client(cluster), self.service)
+        if strict:
+            client = get_client(cluster, allowed_host=os.environ["SUITE_CLOUD_REPORTS_ALLOWED_HOST"])
+        else:
+            client = get_client(cluster)
+        service = getattr(client, self.service)
         stored = set(frappe.get_all(self.doctype, {"cluster": cluster.name}, pluck="stalwart_id"))
         # Deduplicated: an id the cluster lists twice must be stored once, not logged as a failure.
-        new_ids = list(dict.fromkeys(id for id in service.iter_ids() if id not in stored))
+        new_ids = list(dict.fromkeys(id for id in service.iter_ids(strict=strict) if id not in stored))
+        objects = service.get_many(new_ids)
+        if strict and (len(objects) != len(new_ids) or {obj["id"] for obj in objects} != set(new_ids)):
+            raise ValueError("Incomplete report response")
         controller = get_controller(self.doctype)
         savepoint = frappe.scrub(self.doctype)
         added = 0
-        for obj in service.get_many(new_ids):
-            frappe.db.savepoint(savepoint)
+        for obj in objects:
+            if not strict:
+                frappe.db.savepoint(savepoint)
             try:
-                controller.from_stalwart(cluster.name, obj).insert(ignore_permissions=True)
+                doc = controller.from_stalwart(cluster.name, obj)
+                if strict and doc.tenant and not _owned_for_report(doc, obj):
+                    doc.tenant = None
+                doc.insert(ignore_permissions=True)
             except Exception:
+                if strict:
+                    raise
                 frappe.db.rollback(save_point=savepoint)
                 log_exception(f"{self.doctype} {obj.get('id')} on {cluster.name} could not be stored")
                 continue
@@ -116,6 +207,39 @@ class ReceivedReports:
         for child in self.child_doctypes:
             frappe.db.delete(child, {"parent": ["in", names], "parenttype": self.doctype})
         frappe.db.delete(self.doctype, {"name": ["in", names]})
+
+
+def _owned_for_report(doc: Document, obj: dict) -> bool:
+    """A backlog can predate the current domain holder. Only narrow the controller's attribution."""
+
+    if not (doc.policy_domain and doc.date_range_begin and doc.date_range_end and doc.received_at):
+        return False
+    if not doc.date_range_begin <= doc.date_range_end <= doc.received_at:
+        return False
+    if doc.doctype == "TLS Report" and any(p.policy_domain != doc.policy_domain for p in doc.policies):
+        return False
+    recipients = as_list(obj.get("to"))
+    if not recipients:
+        return False
+    domains = {doc.policy_domain}
+    for recipient in recipients:
+        if not isinstance(recipient, str) or recipient.count("@") != 1:
+            return False
+        local, domain = recipient.split("@")
+        if local.lower() != "postmaster" or not normalize_domain(domain):
+            return False
+        domains.add(normalize_domain(domain))
+
+    # Mail Domain.tenant is set only once. Re-adding a domain creates a new ownership interval.
+    for domain in sorted(domains):
+        holder = frappe.db.get_value(
+            "Mail Domain", domain, ["tenant", "cluster", "creation"], as_dict=True, for_update=True
+        )
+        if not holder or holder.tenant != doc.tenant or holder.cluster != doc.cluster:
+            return False
+        if not holder.creation or get_datetime(holder.creation) > doc.date_range_begin:
+            return False
+    return True
 
 
 def envelope_fields(cluster_name: str, obj: dict, policy_domain: str, attributable: bool = True) -> dict:

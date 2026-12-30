@@ -55,11 +55,20 @@ def http_session_factory() -> requests.Session:
 class JMAPConnection:
     """An authenticated connection to one Stalwart server plus its discovered JMAP session."""
 
-    def __init__(self, info: ConnectionInfo, session_store: SessionStore | None = None) -> None:
+    def __init__(
+        self,
+        info: ConnectionInfo,
+        session_store: SessionStore | None = None,
+        *,
+        allowed_host: str | None = None,
+    ) -> None:
+        self._allowed_host = allowed_host
+        if allowed_host is not None:
+            self._check_origin(info.url)
         self.info = info
         self._store = session_store
         self._http = http_session_factory()
-        self._http.verify = info.verify_ssl
+        self._http.verify = True if allowed_host is not None else info.verify_ssl
         if info.token:
             self._http.headers["Authorization"] = f"Bearer {info.token}"
         elif info.username is not None:
@@ -113,6 +122,19 @@ class JMAPConnection:
 
     # --- transport --------------------------------------------------------
 
+    def _check_origin(self, url: str) -> None:
+        """Validate both discovery and the API endpoint advertised by the server."""
+
+        parts = urlsplit(url)
+        host = self._allowed_host
+        if (
+            not host
+            or parts.scheme != "https"
+            or parts.hostname != host
+            or parts.netloc not in (host, f"{host}:443")
+        ):
+            raise StalwartError("Unexpected report endpoint")
+
     def request(
         self,
         method: str,
@@ -126,6 +148,8 @@ class JMAPConnection:
     ) -> Any:
         """Sends one HTTP request, translating failures into StalwartError subclasses."""
 
+        if self._allowed_host is not None:
+            self._check_origin(url)
         try:
             response = self._http.request(
                 method,
@@ -134,10 +158,13 @@ class JMAPConnection:
                 json=json,
                 params=params,
                 timeout=timeout or self.info.timeout,
+                allow_redirects=self._allowed_host is None,
             )
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
             raise StalwartUnavailableError(f"{method} {url}: {e}") from e
 
+        if self._allowed_host is not None and 300 <= response.status_code < 400:
+            raise StalwartError("Unexpected report redirect")
         raise_for_status(response)
         return response.json() if return_json else response.content
 

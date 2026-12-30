@@ -143,7 +143,9 @@ class ManagementService:
         result = self._invoke("query", filter=filter, limit=limit)
         return result.get("ids") or []
 
-    def iter_ids(self, filter: dict | None = None, page_size: int = 500) -> Iterator[str]:
+    def iter_ids(
+        self, filter: dict | None = None, page_size: int = 500, *, strict: bool = False
+    ) -> Iterator[str]:
         """Every matching id, one query page at a time; for collections too big for one answer.
 
         Pages are cut by position, which only lines up between requests under a total order:
@@ -153,11 +155,35 @@ class ManagementService:
 
         sort = [{"property": "id", "isAscending": True}]
         position = 0
+        seen = set()
+        total = None
         while True:
             args = {"filter": filter, "sort": sort, "position": position, "limit": page_size}
-            ids = self._invoke("query", **args).get("ids") or []
+            result = self._invoke("query", **args)
+            ids = result.get("ids")
+            if strict:
+                if not isinstance(ids, list) or not all(isinstance(id, str) and id for id in ids):
+                    raise ValueError("Invalid query result")
+                # A server may cap the requested page size. A repeated page must never loop forever.
+                limit = result.get("limit", page_size)
+                if type(limit) is not int or not 0 < limit <= page_size or len(ids) > limit:
+                    raise ValueError("Invalid query limit")
+                offset = result.get("position", position)
+                if type(offset) is not int or offset != position or (ids and seen.issuperset(ids)):
+                    raise ValueError("Query did not advance")
+                seen.update(ids)
+                page_size = limit
+                if "total" in result:
+                    if type(result["total"]) is not int or (total is not None and result["total"] != total):
+                        raise ValueError("Inconsistent query total")
+                    total = result["total"]
+                if total is not None and (
+                    total < position + len(ids) or (len(ids) < limit and len(seen) != total)
+                ):
+                    raise ValueError("Incomplete query result")
+            ids = ids or []
             yield from ids
-            if len(ids) < page_size:
+            if len(ids) < page_size or len(seen) == total:
                 return
             position += len(ids)
 
